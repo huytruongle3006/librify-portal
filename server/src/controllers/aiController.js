@@ -9,12 +9,38 @@ try {
   console.warn('Không thể nạp Redis Client, hệ thống sẽ chạy ở chế độ không Cache:', err.message);
 }
 
+// Hàm dùng chung xử lý lỗi phản hồi từ Gemini API
+function handleGeminiApiError(res, response, data, fallbackMessage) {
+  console.error('Lỗi từ Gemini API:', data.error);
+  const rawMessage = data.error?.message || '';
+  const lowerMessage = rawMessage.toLowerCase();
+
+  if (lowerMessage.includes('location is not supported')) {
+    return res.status(503).json({
+      success: false,
+      message: 'Dịch vụ AI hiện không khả dụng tại khu vực máy chủ đang triển khai. Vui lòng thử lại sau hoặc chuyển vùng máy chủ hỗ trợ.'
+    });
+  }
+
+  if (response.status === 429 || lowerMessage.includes('quota') || lowerMessage.includes('rate limit')) {
+    return res.status(429).json({
+      success: false,
+      message: 'Hệ thống AI đang quá tải lượt truy vấn. Bạn vui lòng đợi ít giây rồi thử lại nhé.'
+    });
+  }
+
+  return res.status(response.status).json({
+    success: false,
+    message: rawMessage || fallbackMessage
+  });
+}
+
 // 1. Tóm tắt sách (Bộ nhớ đệm Redis - 0 Token cho các lần gọi lặp lại)
 exports.summarizeBook = async (req, res) => {
   try {
     const { bookId } = req.body;
     if (!bookId) {
-      return res.status(400).json({ success: false, message: 'Thiếu bookId' });
+      return res.status(400).json({ success: false, message: 'Thiếu mã định danh sách (bookId)' });
     }
 
     const cacheKey = `summary:book:${bookId}`;
@@ -88,14 +114,16 @@ ${contentSample}`;
     const data = await response.json();
 
     if (!response.ok) {
-      console.error('Lỗi từ Gemini API:', data.error);
-      return res.status(response.status).json({
-        success: false,
-        message: data.error?.message || 'Dịch vụ AI đang bận, vui lòng thử lại sau.'
-      });
+      return handleGeminiApiError(res, response, data, 'Dịch vụ AI đang bận, vui lòng thử lại sau.');
     }
 
-    const summary = data.candidates?.[0]?.content?.parts?.[0]?.text || 'Không thể tạo nội dung tóm tắt.';
+    const summary = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+    if (!summary) {
+      return res.status(502).json({
+        success: false,
+        message: 'Không nhận được nội dung tóm tắt hợp lệ từ dịch vụ AI.'
+      });
+    }
 
     // ========================================================
     // 💾 BƯỚC 3: LƯU VÀO REDIS (Hạn lưu trữ: 7 ngày = 604800 giây)
@@ -171,14 +199,16 @@ Hãy trả lời lịch sự, thân thiện bằng tiếng Việt tự nhiên v�
     const data = await response.json();
 
     if (!response.ok) {
-      console.error('Lỗi chat Gemini API:', data.error);
-      return res.status(response.status).json({
-        success: false,
-        message: data.error?.message || 'Trợ lý AI đang bận, bạn thử lại sau ít giây nhé.'
-      });
+      return handleGeminiApiError(res, response, data, 'Trợ lý AI đang bận, bạn thử lại sau ít giây nhé.');
     }
 
-    const reply = data.candidates?.[0]?.content?.parts?.[0]?.text || 'Rất tiếc, mình chưa thể đưa ra câu trả lời lúc này.';
+    const reply = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+    if (!reply) {
+      return res.status(502).json({
+        success: false,
+        message: 'Rất tiếc, trợ lý AI chưa thể phản hồi lúc này.'
+      });
+    }
 
     return res.status(200).json({
       success: true,

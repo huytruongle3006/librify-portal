@@ -99,7 +99,6 @@ exports.saveReadingProgress = async (req, res) => {
   }
 };
 
-// 2. Lấy danh sách 5 cuốn sách vừa đọc gần nhất từ Redis List (ĐÃ SỬA: Chỉ lấy sách đã duyệt)
 // 2. Lấy danh sách 5 cuốn sách vừa đọc gần nhất từ Redis List
 exports.getRecentHistory = async (req, res) => {
   try {
@@ -300,7 +299,6 @@ exports.getCompletedBookIds = async (req, res) => {
 };
 
 // 5. Lấy Top 10 Bảng xếp hạng thịnh hành (Redis Sorted Set)
-// 5. Lấy Top 10 Bảng xếp hạng thịnh hành (Redis Sorted Set) (ĐÃ SỬA: Chỉ lấy sách đã duyệt)
 exports.getTrendingBooks = async (req, res) => {
   try {
     const trendingKey = 'leaderboard:books:trending';
