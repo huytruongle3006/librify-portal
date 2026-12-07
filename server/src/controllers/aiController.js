@@ -9,55 +9,63 @@ try {
   console.warn('Không thể nạp Redis Client, hệ thống sẽ chạy ở chế độ không Cache:', err.message);
 }
 
-// Danh sách model ưu tiên (tự động chuyển sang model sau nếu model trước quá tải)
+// Danh sách model được Google hỗ trợ, tự động thử lần lượt nếu gặp lỗi
 const GEMINI_MODELS = [
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-3.1-flash-lite'
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3.0-flash'
 ];
 
-// Hàm gọi Gemini API kèm cơ chế tự động chuyển model dự phòng khi quá tải (503)
+// Hàm gọi Gemini API kèm cơ chế tự động thử lại (retry) khi quá tải 503 và chuyển model dự phòng
 async function callGeminiWithFallback(apiKey, promptText, maxOutputTokens = 400) {
   let lastResponse = null;
   let lastData = null;
 
   for (const modelName of GEMINI_MODELS) {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: promptText }] }],
-          generationConfig: {
-            maxOutputTokens,
-            temperature: 0.7
-          }
-        })
+    // Thử tối đa 2 lần cho mỗi model nếu gặp lỗi quá tải tạm thời (503)
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: promptText }] }],
+            generationConfig: {
+              maxOutputTokens,
+              temperature: 0.7
+            }
+          })
+        }
+      );
+
+      const data = await response.json();
+      if (response.ok) {
+        return { ok: true, data, modelUsed: modelName };
       }
-    );
 
-    const data = await response.json();
-    if (response.ok) {
-      return { ok: true, data, modelUsed: modelName };
+      lastResponse = response;
+      lastData = data;
+
+      // Nếu lỗi 503 (quá tải tạm thời) ở lần 1 thì đợi 1.5s rồi thử lại
+      if (response.status === 503 && attempt === 1) {
+        await new Promise((r) => setTimeout(r, 1500));
+        continue;
+      }
+      break;
     }
 
-    lastResponse = response;
-    lastData = data;
-    const msg = (data.error?.message || '').toLowerCase();
-    // Nếu lỗi 503 (high demand/overloaded), thử tiếp model dự phòng kế tiếp
-    if (response.status === 503 || msg.includes('high demand') || msg.includes('overloaded')) {
-      console.warn(`⚠️ Model ${modelName} đang quá tải, chuyển sang model dự phòng...`);
-      continue;
+    // Nếu lỗi do khóa API không hợp lệ thì dừng luôn, còn lại chuyển sang model kế tiếp
+    if (lastResponse?.status === 401 || lastResponse?.status === 403) {
+      break;
     }
-
-    // Các lỗi khác (sai key, hết quota...) thì dừng và trả lỗi ngay
-    break;
+    console.warn(`⚠️ Chuyển từ ${modelName} sang model dự phòng tiếp theo...`);
   }
 
   return { ok: false, response: lastResponse, data: lastData };
 }
 
+// Hàm dùng chung xử lý lỗi phản hồi từ Gemini API
 function handleGeminiApiError(res, response, data, fallbackMessage) {
   console.error('Lỗi từ Gemini API:', data?.error);
   const rawMessage = data?.error?.message || '';
@@ -100,7 +108,9 @@ exports.summarizeBook = async (req, res) => {
 
     const cacheKey = `summary:book:${bookId}`;
 
-    // BƯỚC 1: KIỂM TRA BỘ NHỚ ĐỆM REDIS
+    // ========================================================
+    // ⚡ BƯỚC 1: KIỂM TRA BỘ NHỚ ĐỆM REDIS
+    // ========================================================
     if (redisClient) {
       try {
         const cachedSummary = await redisClient.get(cacheKey);
@@ -117,7 +127,9 @@ exports.summarizeBook = async (req, res) => {
       }
     }
 
+    // ========================================================
     // BƯỚC 2: TRUY VẤN MONGODB NẾU CHƯA CÓ TRONG REDIS
+    // ========================================================
     const book = await Book.findById(bookId).select('title author chapters description');
     if (!book) {
       return res.status(404).json({ success: false, message: 'Không tìm thấy tác phẩm' });
@@ -159,11 +171,13 @@ ${contentSample}`;
       });
     }
 
-    // BƯỚC 3: LƯU VÀO REDIS (Hạn lưu trữ: 7 ngày = 604800 giây)
+    // ========================================================
+    // 💾 BƯỚC 3: LƯU VÀO REDIS (Hạn lưu trữ: 7 ngày = 604800 giây)
+    // ========================================================
     if (redisClient) {
       try {
         await redisClient.set(cacheKey, summary, { EX: 60 * 60 * 24 * 7 });
-        console.log(`💾 [REDIS CACHED] Đã lưu tóm tắt vào Redis key: ${cacheKey}`);
+        console.log(`💾 [REDIS CACHED] Đã lưu tóm tắt vào Redis key: ${cacheKey} (Model: ${result.modelUsed})`);
       } catch (saveRedisErr) {
         console.warn('Lỗi khi ghi dữ liệu vào Redis:', saveRedisErr.message);
       }
