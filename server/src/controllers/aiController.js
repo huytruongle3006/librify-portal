@@ -9,27 +9,82 @@ try {
   console.warn('Không thể nạp Redis Client, hệ thống sẽ chạy ở chế độ không Cache:', err.message);
 }
 
-// Hàm dùng chung xử lý lỗi phản hồi từ Gemini API
+// Danh sách model ưu tiên (tự động chuyển sang model sau nếu model trước quá tải)
+const GEMINI_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-3.1-flash-lite'
+];
+
+// Hàm gọi Gemini API kèm cơ chế tự động chuyển model dự phòng khi quá tải (503)
+async function callGeminiWithFallback(apiKey, promptText, maxOutputTokens = 400) {
+  let lastResponse = null;
+  let lastData = null;
+
+  for (const modelName of GEMINI_MODELS) {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: promptText }] }],
+          generationConfig: {
+            maxOutputTokens,
+            temperature: 0.7
+          }
+        })
+      }
+    );
+
+    const data = await response.json();
+    if (response.ok) {
+      return { ok: true, data, modelUsed: modelName };
+    }
+
+    lastResponse = response;
+    lastData = data;
+    const msg = (data.error?.message || '').toLowerCase();
+    // Nếu lỗi 503 (high demand/overloaded), thử tiếp model dự phòng kế tiếp
+    if (response.status === 503 || msg.includes('high demand') || msg.includes('overloaded')) {
+      console.warn(`⚠️ Model ${modelName} đang quá tải, chuyển sang model dự phòng...`);
+      continue;
+    }
+
+    // Các lỗi khác (sai key, hết quota...) thì dừng và trả lỗi ngay
+    break;
+  }
+
+  return { ok: false, response: lastResponse, data: lastData };
+}
+
 function handleGeminiApiError(res, response, data, fallbackMessage) {
-  console.error('Lỗi từ Gemini API:', data.error);
-  const rawMessage = data.error?.message || '';
+  console.error('Lỗi từ Gemini API:', data?.error);
+  const rawMessage = data?.error?.message || '';
   const lowerMessage = rawMessage.toLowerCase();
 
   if (lowerMessage.includes('location is not supported')) {
     return res.status(503).json({
       success: false,
-      message: 'Dịch vụ AI hiện không khả dụng tại khu vực máy chủ đang triển khai. Vui lòng thử lại sau hoặc chuyển vùng máy chủ hỗ trợ.'
+      message: 'Dịch vụ AI hiện không khả dụng tại khu vực máy chủ đang triển khai.'
     });
   }
 
-  if (response.status === 429 || lowerMessage.includes('quota') || lowerMessage.includes('rate limit')) {
+  if (response?.status === 503 || lowerMessage.includes('high demand') || lowerMessage.includes('overloaded')) {
+    return res.status(503).json({
+      success: false,
+      message: 'Máy chủ AI đang có lượng truy cập cao tạm thời. Bạn vui lòng bấm thử lại sau vài giây nhé.'
+    });
+  }
+
+  if (response?.status === 429 || lowerMessage.includes('quota') || lowerMessage.includes('rate limit')) {
     return res.status(429).json({
       success: false,
       message: 'Hệ thống AI đang quá tải lượt truy vấn. Bạn vui lòng đợi ít giây rồi thử lại nhé.'
     });
   }
 
-  return res.status(response.status).json({
+  return res.status(response?.status || 500).json({
     success: false,
     message: rawMessage || fallbackMessage
   });
@@ -45,9 +100,7 @@ exports.summarizeBook = async (req, res) => {
 
     const cacheKey = `summary:book:${bookId}`;
 
-    // ========================================================
-    // ⚡ BƯỚC 1: KIỂM TRA BỘ NHỚ ĐỆM REDIS
-    // ========================================================
+    // BƯỚC 1: KIỂM TRA BỘ NHỚ ĐỆM REDIS
     if (redisClient) {
       try {
         const cachedSummary = await redisClient.get(cacheKey);
@@ -64,9 +117,7 @@ exports.summarizeBook = async (req, res) => {
       }
     }
 
-    // ========================================================
     // BƯỚC 2: TRUY VẤN MONGODB NẾU CHƯA CÓ TRONG REDIS
-    // ========================================================
     const book = await Book.findById(bookId).select('title author chapters description');
     if (!book) {
       return res.status(404).json({ success: false, message: 'Không tìm thấy tác phẩm' });
@@ -95,29 +146,12 @@ ${contentSample}`;
       return res.status(500).json({ success: false, message: 'Chưa cấu hình GEMINI_API_KEY trên máy chủ' });
     }
 
-    // Gọi Gemini API phân tích nội dung
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${apiKey}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: promptText }] }],
-          generationConfig: {
-            maxOutputTokens: 400,
-            temperature: 0.7
-          }
-        })
-      }
-    );
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      return handleGeminiApiError(res, response, data, 'Dịch vụ AI đang bận, vui lòng thử lại sau.');
+    const result = await callGeminiWithFallback(apiKey, promptText, 400);
+    if (!result.ok) {
+      return handleGeminiApiError(res, result.response, result.data, 'Dịch vụ AI đang bận, vui lòng thử lại sau.');
     }
 
-    const summary = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+    const summary = result.data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
     if (!summary) {
       return res.status(502).json({
         success: false,
@@ -125,9 +159,7 @@ ${contentSample}`;
       });
     }
 
-    // ========================================================
-    // 💾 BƯỚC 3: LƯU VÀO REDIS (Hạn lưu trữ: 7 ngày = 604800 giây)
-    // ========================================================
+    // BƯỚC 3: LƯU VÀO REDIS (Hạn lưu trữ: 7 ngày = 604800 giây)
     if (redisClient) {
       try {
         await redisClient.set(cacheKey, summary, { EX: 60 * 60 * 24 * 7 });
@@ -181,28 +213,12 @@ Hãy trả lời lịch sự, thân thiện bằng tiếng Việt tự nhiên v�
       return res.status(500).json({ success: false, message: 'Chưa cấu hình GEMINI_API_KEY trên máy chủ' });
     }
 
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${apiKey}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: promptText }] }],
-          generationConfig: {
-            maxOutputTokens: 500,
-            temperature: 0.7
-          }
-        })
-      }
-    );
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      return handleGeminiApiError(res, response, data, 'Trợ lý AI đang bận, bạn thử lại sau ít giây nhé.');
+    const result = await callGeminiWithFallback(apiKey, promptText, 500);
+    if (!result.ok) {
+      return handleGeminiApiError(res, result.response, result.data, 'Trợ lý AI đang bận, bạn thử lại sau ít giây nhé.');
     }
 
-    const reply = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+    const reply = result.data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
     if (!reply) {
       return res.status(502).json({
         success: false,
