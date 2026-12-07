@@ -55,7 +55,7 @@ export default function ProfileModal({
       const userName = currentUser?.full_name || currentUser?.fullName || currentUser?.name || currentUser?.username || '';
       
       const res = await axios.get(
-        `https://librify-backend.onrender.com/api/books/my-contributions/${userId}?userName=${encodeURIComponent(userName)}`
+        `https://thuviencuatoi.onrender.com/api/books/my-contributions/${userId}?userName=${encodeURIComponent(userName)}`
       );
       if (res.data?.success) {
         setMyBooks(res.data.data);
@@ -102,7 +102,7 @@ export default function ProfileModal({
         payload.newPassword = formData.newPassword;
       }
 
-      const res = await axios.put('https://librify-backend.onrender.com/api/users/profile', payload);
+      const res = await axios.put('https://thuviencuatoi.onrender.com/api/users/profile', payload);
 
       if (res.data?.success) {
         alert('🎉 ' + res.data.message);
@@ -568,7 +568,7 @@ export default function ProfileModal({
                           onClick={async () => {
                             // Gọi API lấy đầy đủ chi tiết bao gồm các chương
                             try {
-                              const res = await axios.get(`https://librify-backend.onrender.com/api/books/${book._id}?userId=${currentUser?._id || currentUser?.id}`);
+                              const res = await axios.get(`https://thuviencuatoi.onrender.com/api/books/${book._id}?userId=${currentUser?._id || currentUser?.id}`);
                               if (res.data?.success) {
                                 setPreviewBook(res.data.data);
                               } else {

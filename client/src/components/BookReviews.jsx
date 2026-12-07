@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 
-const BACKEND_URL = 'https://librify-backend.onrender.com';
+const BACKEND_URL = 'https://thuviencuatoi.onrender.com';
 
 export default function BookReviews({ bookId, currentUser, darkMode }) {
   const [reviews, setReviews] = useState([]);

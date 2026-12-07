@@ -23,13 +23,13 @@ export default function ReaderView({ bookId, onBack, currentUser, darkMode, onSt
 
     const initReaderData = async () => {
       try {
-        const bookReq = axios.get(`https://librify-backend.onrender.com/api/books/${bookId}`);
+        const bookReq = axios.get(`https://thuviencuatoi.onrender.com/api/books/${bookId}`);
         const requests = [bookReq];
 
         if (currentUser?._id) {
           requests.push(
-            axios.get(`https://librify-backend.onrender.com/api/reader/progress/${currentUser._id}/${bookId}`),
-            axios.get(`https://librify-backend.onrender.com/api/reader/check-completed/${currentUser._id}/${bookId}`)
+            axios.get(`https://thuviencuatoi.onrender.com/api/reader/progress/${currentUser._id}/${bookId}`),
+            axios.get(`https://thuviencuatoi.onrender.com/api/reader/check-completed/${currentUser._id}/${bookId}`)
           );
         }
 
@@ -102,7 +102,7 @@ export default function ReaderView({ bookId, onBack, currentUser, darkMode, onSt
     const actualChapterNumber = Number(chapterIdx) + 1;
 
     axios
-      .post('https://librify-backend.onrender.com/api/reader/progress', {
+      .post('https://thuviencuatoi.onrender.com/api/reader/progress', {
         userId: currentUser._id,
         bookId,
         page: pageVal,
@@ -130,7 +130,7 @@ export default function ReaderView({ bookId, onBack, currentUser, darkMode, onSt
     if (!book?._id) return;
     try {
       setIsSummarizing(true);
-      const res = await fetch(`https://librify-backend.onrender.com/api/ai/summarize`, {
+      const res = await fetch(`https://thuviencuatoi.onrender.com/api/ai/summarize`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ bookId: book._id }),
@@ -161,7 +161,7 @@ export default function ReaderView({ bookId, onBack, currentUser, darkMode, onSt
 const handleToggleMarkRead = async () => {
     if (!currentUser?._id || !bookId) return;
     try {
-      const res = await axios.post('https://librify-backend.onrender.com/api/reader/toggle-completed', {
+      const res = await axios.post('https://thuviencuatoi.onrender.com/api/reader/toggle-completed', {
         userId: currentUser._id,
         bookId,
       });

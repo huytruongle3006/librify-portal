@@ -7,7 +7,7 @@ export default defineConfig({
     port: 3000,
     proxy: {
       '/api': {
-        target: 'https://librify-backend.onrender.com',
+        target: 'https://thuviencuatoi.onrender.com',
         changeOrigin: true,
       }
     }

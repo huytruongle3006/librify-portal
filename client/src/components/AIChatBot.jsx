@@ -34,7 +34,7 @@ export default function AIChatBot({ darkMode, currentBook = null }) {
     setLoading(true);
 
     try {
-      const res = await axios.post('https://librify-backend.onrender.com/api/ai/chat', {
+      const res = await axios.post('https://thuviencuatoi.onrender.com/api/ai/chat', {
         message: userText,
       });
 
@@ -67,7 +67,7 @@ export default function AIChatBot({ darkMode, currentBook = null }) {
     ]);
 
     try {
-      const res = await axios.post('https://librify-backend.onrender.com/api/ai/summarize', {
+      const res = await axios.post('https://thuviencuatoi.onrender.com/api/ai/summarize', {
         bookId: currentBook._id,
       });
 
